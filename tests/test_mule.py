@@ -74,8 +74,13 @@ def test_phrase_variants(phrase,key):
 
 def test_registry_and_stage_boundary():
     assert set(PHRASES)=={k[2:] for k in STAGE2}
-    assert len(STAGE1)==23 and len(STAGE2)==17 and len(FEATURES)==40 and len(FUTURE_FEATURES)==9
-    assert set(FEATURES).isdisjoint({'f.'+k for k in FUTURE_FEATURES})
+    assert len(STAGE1)==23 and len(STAGE2)==17 and not STAGE1 & STAGE2
+    assert (STAGE1 | STAGE2) <= set(FEATURES)
+    later={"f."+k for k in ("card_30m card_cnt_5m card_count_10m card_txn_15m card_max_120m card_max_30m small_card_10m last_memo last_out_memo").split()}
+    implemented=set(FEATURES)-(STAGE1|STAGE2)
+    reserved={"f."+k for k in FUTURE_FEATURES}
+    assert implemented | reserved == later
+    assert not set(FEATURES) & reserved
 
 @pytest.mark.parametrize('name,expected',[
  ('cp_senders_30m',3),('payers_60m',3),('senders_15m',2),('senders_to_cp_60m',4),

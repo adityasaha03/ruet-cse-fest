@@ -6,11 +6,12 @@ from copy import deepcopy
 import httpx
 from .contracts import CompileError, DECISIONS, REASONS
 from .keywords import KEYWORDS, FEATURES, FUTURE_FEATURES
+from .feature_batches.card import link_card_fact, card_threshold_text
 
 CACHE={}
 INFLIGHT={}
 SEM={ }
-CACHE_VERSION="stage2-v1"
+CACHE_VERSION="stage3-integrated-v1"
 OPS={'eq','neq','gt','gte','lt','lte','in','not_in','contains_any','is_missing'}
 REASON_TEXT={'account takeover':'ACCOUNT_TAKEOVER','mule activity':'MULE_ACTIVITY','social engineering scam':'SOCIAL_ENGINEERING_SCAM','card testing':'CARD_TESTING','dormant reactivation':'DORMANT_REACTIVATION','no fraud reason':'NONE'}
 
@@ -123,6 +124,8 @@ def fact_for(s):
                 if ('including' in s or 'current' in s) and w==30: return 'f.out_sum_30m_inc'
                 return f'f.out_sum_{w}m' if w in (15,30,60,90) else f'unknown.out_sum_{w}m'
             return 'f.out_cnt_60m' if w==60 else f'f.out_count_{w}m' if w in (10,15,20,25,30) else f'unknown.out_count_{w}m'
+    card_fact=link_card_fact(s,w)
+    if card_fact is not None: return card_fact
     if w is not None and ('number of' in s or 'count' in s or 'sum of' in s or 'largest' in s or 'maximum' in s):
         raise CompileError('unresolved windowed feature')
     if ('latest' in s or 'last' in s or 'ago' in s or 'since' in s or 'minutes' in s):
@@ -210,8 +213,9 @@ def leaf(s,values):
     # fixed 10000 device filter as a rule threshold if another comparator exists.
     patterns=[(r'\b(?:at least)\s+(-?\d+)\b','gte'),(r'\bno more than\s+(-?\d+)\b','lte'),(r'\b(?<!no )more than\s+(-?\d+)\b','gt'),(r'\bless than\s+(-?\d+)\b','lt'),(r'(?<!\w)(-?\d+)\s*(?:taka\s+|minutes?\s+(?:ago\s+)?|times?\s+|days?\s+|percent\s+)?or more\b','gte'),(r'(?<!\w)(-?\d+)\s*(?:taka\s+|minutes?\s+(?:ago\s+)?|times?\s+|days?\s+|percent\s+)?or less\b','lte')]
     candidates=[]
+    numeric_text=card_threshold_text(s)
     for pat,op in patterns:
-        for m in re.finditer(pat,s): candidates.append((m.start(),m,op))
+        for m in re.finditer(pat,numeric_text): candidates.append((m.start(),m,op))
     if candidates:
         # Avoid counting overlapping 'more than' and 'no more than' patterns.
         candidates.sort(key=lambda x:x[0]); _,m,op=candidates[0]
