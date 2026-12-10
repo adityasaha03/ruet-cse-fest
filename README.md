@@ -82,3 +82,5 @@ Set ENABLE_LLM_COMPILER=true and configure LLM_PROVIDERS_JSON as a secret JSON a
 ```
 
 Alternatively use GEMINI_API_KEYS and GROQ_API_KEYS (comma-separated), GEMINI_MODEL and GROQ_MODEL; legacy single-provider variables remain supported. On 401/403 try another credential; on 429 skip the exhausted quota scope (respect Retry-After), and on outage/timeouts move to another provider. Multiple keys do not expand a shared quota. Five maximum attempts share the existing absolute request deadline and per-attempt ceiling of 2.4 seconds; validated successful ASTs are cached. All failed attempts retain the existing 422 semantics. The real-provider GitHub Actions job requires the repository secret LLM_PROVIDERS_JSON; it does not print keys. Use the same secret in the deployment environment. Do not use keys to circumvent service limits.
+
+Healthy credentials within a provider group are selected round-robin for uncached fallback requests, with unavailable credentials skipped. A rate-limited shared quota remains blocked regardless of the number of keys. Up to 12 keys per group are supported. Never commit credentials or paste them into logs.

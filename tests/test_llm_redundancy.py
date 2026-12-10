@@ -13,11 +13,13 @@ AST={"when":{"fact":"event.amount","op":"gte","value":1234},"then":{"decision":"
 @pytest.fixture(autouse=True)
 def clean(monkeypatch):
     routing.COOLDOWN.clear()
+    routing.ROTATION.clear()
     for name in ("LLM_PROVIDERS_JSON","LLM_API_KEY","LLM_MODEL","GEMINI_API_KEYS","GEMINI_API_KEY","GEMINI_MODEL","GROQ_API_KEYS","GROQ_API_KEY","GROQ_MODEL","OPENAI_API_KEYS","OPENAI_API_KEY","OPENAI_MODEL"):
         monkeypatch.delenv(name,raising=False)
     monkeypatch.setenv("ENABLE_LLM_COMPILER","true")
     yield
     routing.COOLDOWN.clear()
+    routing.ROTATION.clear()
 
 def groups(monkeypatch, independent=False):
     value=[{"provider":"gemini","model":"flash","keys":["fake-g1","fake-g2"]}]
@@ -122,3 +124,39 @@ async def test_gemini_invalid_key_400_rotates_credentials(monkeypatch):
 def test_live_verification_rule_really_requires_fallback():
     with pytest.raises(CompileError):
         compiler.local_compile(RULE)
+
+
+@pytest.mark.asyncio
+async def test_round_robin_all_twelve_credentials_and_wrap(monkeypatch):
+    keys=[f"test-key-{i}" for i in range(12)]
+    monkeypatch.setenv("LLM_PROVIDERS_JSON",json.dumps([{"provider":"gemini","model":"flash","keys":keys}]))
+    calls=[]
+    async def attempt(p,k,budget):
+        calls.append(k)
+        return AST
+    for _ in range(14):
+        await routing.route(routing.configured_providers(),asyncio.get_running_loop().time()+5,attempt)
+    assert calls==keys+keys[:2]
+
+@pytest.mark.asyncio
+async def test_round_robin_concurrent_reservations(monkeypatch):
+    groups(monkeypatch)
+    calls=[]
+    async def attempt(p,k,budget):
+        calls.append(k)
+        await asyncio.sleep(.01)
+        return AST
+    await asyncio.gather(*(routing.route(routing.configured_providers(),asyncio.get_running_loop().time()+5,attempt) for _ in range(4)))
+    assert calls==["fake-g1","fake-g2","fake-g1","fake-g2"]
+
+@pytest.mark.asyncio
+async def test_shared_quota_not_bypassed_by_rotation(monkeypatch):
+    groups(monkeypatch)
+    calls=[]
+    async def attempt(p,k,budget):
+        calls.append(k)
+        if p.name=="gemini": raise http_failure(429)
+        return AST
+    for _ in range(3):
+        await routing.route(routing.configured_providers(),asyncio.get_running_loop().time()+5,attempt)
+    assert calls==["fake-g1","fake-r1","fake-r2","fake-r1"]

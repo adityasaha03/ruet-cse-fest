@@ -16,6 +16,7 @@ ENDPOINTS={"gemini":"https://generativelanguage.googleapis.com/v1beta/openai",
            "groq":"https://api.groq.com/openai/v1",
            "openai":"https://api.openai.com/v1"}
 COOLDOWN={}
+ROTATION={}
 MAX_ATTEMPTS=5
 ATTEMPT_SECONDS=2.4
 MIN_SECONDS=.15
@@ -98,8 +99,16 @@ def invalid_credential(response):
             for detail in error.get("details",[]))
     except (ValueError,TypeError,AttributeError): return False
 
+def rotating_keys(provider):
+    """Reserve the next starting position before any await (single event loop)."""
+    group=(provider.name,provider.scope,provider.model,provider.base,
+           tuple(fingerprint(key) for key in provider.keys))
+    start=ROTATION.get(group,0)%len(provider.keys)
+    ROTATION[group]=(start+1)%len(provider.keys)
+    return provider.keys[start:]+provider.keys[:start]
+
 async def route(providers,deadline,attempt):
-    """Try authorized independent quota scopes; rotate keys on credential errors.
+    """Round-robin healthy keys and fail over between authorized quota scopes.
 
     429 cools the whole configured quota scope, not merely a key. The default
     scope is provider-wide; only declare genuinely independent authorized quotas.
@@ -111,7 +120,8 @@ async def route(providers,deadline,attempt):
         quota=("quota",p.name,p.scope)
         outage=("outage",p.name,p.model,p.base)
         if blocked(quota) or blocked(outage): continue
-        for index,key in enumerate(p.keys):
+        for key in rotating_keys(p):
+            if blocked(quota) or blocked(outage): break
             credential=("key",fingerprint(key))
             if blocked(credential): continue
             remaining=deadline-loop.time()
