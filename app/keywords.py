@@ -1,6 +1,8 @@
 from .contracts import MONEY_OUT
 from .validation import SCHEMAS, ENVELOPE
 from dataclasses import dataclass
+from .feature_batches.card import CARD_NAMES, register_card_features
+from .feature_batches.social import MEMO_NAMES, register_memo_features
 
 EVENT_FIELDS=set()
 def walk(schema,prefix='event.'):
@@ -55,6 +57,12 @@ add('cashouts_10m',A,M,10)
 add('cust_amt_60m',C,T+' '+L,60,'sum')
 add('tr_max_60m',A,T,60,'max')
 STAGE2=frozenset(FEATURES)-STAGE1
+register_card_features(add)
+STAGE3=frozenset('f.'+name for name in CARD_NAMES)
+register_memo_features(add)
+STAGE4=frozenset('f.'+name for name in MEMO_NAMES)
 # Reserve only the nine remaining published features for subsequent milestones.
 FUTURE_FEATURES=set('card_30m card_cnt_5m card_count_10m card_txn_15m card_max_120m card_max_30m small_card_10m last_memo last_out_memo'.split())
+FUTURE_FEATURES.difference_update(CARD_NAMES)
+FUTURE_FEATURES.difference_update(MEMO_NAMES)
 KEYWORDS=EVENT_FIELDS|BUILTINS|set(FEATURES)|{'f.'+k for k in FUTURE_FEATURES}
