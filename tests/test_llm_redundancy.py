@@ -14,7 +14,7 @@ AST={"when":{"fact":"event.amount","op":"gte","value":1234},"then":{"decision":"
 def clean(monkeypatch):
     routing.COOLDOWN.clear()
     routing.ROTATION.clear()
-    for name in ("LLM_PROVIDERS_JSON","LLM_API_KEY","LLM_MODEL","GEMINI_API_KEYS","GEMINI_API_KEY","GEMINI_MODEL","GROQ_API_KEYS","GROQ_API_KEY","GROQ_MODEL","OPENAI_API_KEYS","OPENAI_API_KEY","OPENAI_MODEL"):
+    for name in ("LLM_PROVIDERS_JSON","LLM_API_KEY","LLM_MODEL","GEMINI_API_KEYS","GEMINI_API_KEY","GEMINI_MODEL","DEEPSEEK_API_KEYS","DEEPSEEK_API_KEY","DEEPSEEK_MODEL","GROQ_API_KEYS","GROQ_API_KEY","GROQ_MODEL","OPENAI_API_KEYS","OPENAI_API_KEY","OPENAI_MODEL"):
         monkeypatch.delenv(name,raising=False)
     monkeypatch.setenv("ENABLE_LLM_COMPILER","true")
     yield
@@ -160,3 +160,26 @@ async def test_shared_quota_not_bypassed_by_rotation(monkeypatch):
     for _ in range(3):
         await routing.route(routing.configured_providers(),asyncio.get_running_loop().time()+5,attempt)
     assert calls==["fake-g1","fake-r1","fake-r2","fake-r1"]
+
+@pytest.mark.asyncio
+async def test_deepseek_fallback_endpoint_and_nonthinking(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDERS_JSON",json.dumps([{"provider":"gemini","model":"flash","keys":["fake-g"]},{"provider":"deepseek","model":"deepseek-flash","keys":["fake-d1","fake-d2"]}]))
+    calls=[]
+    class FakeClient:
+        def __init__(self,**kw): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self,*a): pass
+        async def post(self,url,headers,json):
+            calls.append((url,headers["Authorization"],json))
+            req=httpx.Request("POST",url)
+            if "googleapis" in url: return httpx.Response(429,request=req)
+            import json as js
+            return httpx.Response(200,json={"choices":[{"message":{"content":js.dumps(AST)}}]},request=req)
+    monkeypatch.setattr(compiler.httpx,"AsyncClient",FakeClient)
+    for _ in range(2):
+        assert await compiler.remote_compile(RULE,asyncio.get_running_loop().time()+5)==AST
+    assert [x[1] for x in calls]==["Bearer fake-g","Bearer fake-d1","Bearer fake-d2"]
+    for url,_,payload in calls[1:]:
+        assert url=="https://api.deepseek.com/chat/completions"
+        assert payload["thinking"]=={"type":"disabled"}
+        assert payload["response_format"]=={"type":"json_object"}

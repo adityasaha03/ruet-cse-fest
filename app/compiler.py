@@ -348,7 +348,9 @@ async def remote_compile(text,deadline):
     prompt='Translate only the supplied English rule into JSON {when,then:{decision,reason,freeze},stop}. Conditions are {fact,op,value}, {all:[...]}, {any:[...]}, {not:...}. Operators '+', '.join(sorted(OPS))+'. Exact numeric thresholds; preserve quoted strings and types; no invented conditions; undefined features use unknown.*. Do not infer purpose from reason. Keywords: '+json.dumps(sorted(KEYWORDS))+'; implemented feature definitions (all 49): '+json.dumps(definitions)+'. All feature windows inclusive, current excluded unless defined. Built-ins: balance pre-event; hour Dhaka; geo_is_home exact; amount_pct_of_monthly_avg floor(amount*100/max(1,avg_monthly_out)); counterparty is_new means never paid; first_seen_days calendar; confirmed_fraud prior analyst; mins_since_beneficiary_add same customer/payee. Reason codes '+str(sorted(REASONS))+'. “don\'t check any further rules” means stop true. No other output.'
     async def attempt(provider,key,budget):
         async with httpx.AsyncClient(timeout=budget) as c:
-            r=await c.post(provider.base+'/chat/completions',headers={'Authorization':'Bearer '+key},json={'model':provider.model,'messages':[{'role':'system','content':prompt},{'role':'user','content':json.dumps({'rule_text':text},ensure_ascii=False)}],'response_format':{'type':'json_object'}})
+            payload={'model':provider.model,'messages':[{'role':'system','content':prompt},{'role':'user','content':json.dumps({'rule_text':text},ensure_ascii=False)}],'response_format':{'type':'json_object'}}
+            if provider.name=='deepseek': payload.update(thinking={'type':'disabled'},max_tokens=2048)
+            r=await c.post(provider.base+'/chat/completions',headers={'Authorization':'Bearer '+key},json=payload)
             r.raise_for_status(); result=json.loads(r.json()['choices'][0]['message']['content'])
         s,literals=protect(text); then,stop=outcome(s)
         if not isinstance(result,dict): raise CompileError('provider returned non-object AST')

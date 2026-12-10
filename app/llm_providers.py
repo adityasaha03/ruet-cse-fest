@@ -13,6 +13,7 @@ from .contracts import CompileError
 
 log=logging.getLogger(__name__)
 ENDPOINTS={"gemini":"https://generativelanguage.googleapis.com/v1beta/openai",
+           "deepseek":"https://api.deepseek.com",
            "groq":"https://api.groq.com/openai/v1",
            "openai":"https://api.openai.com/v1"}
 COOLDOWN={}
@@ -33,7 +34,7 @@ def configured_providers():
     raw=os.getenv("LLM_PROVIDERS_JSON","").strip()
     if not raw:
         groups=[]
-        for name in ("gemini","groq","openai"):
+        for name in ("gemini","deepseek","groq","openai"):
             model=os.getenv(name.upper()+"_MODEL","").strip()
             keys=os.getenv(name.upper()+"_API_KEYS","") or os.getenv(name.upper()+"_API_KEY","")
             if model and keys: groups.append(dict(provider=name,model=model,keys=keys.split(",")))

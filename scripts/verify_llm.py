@@ -45,7 +45,7 @@ async def verify_one():
 
 async def main():
     providers=configured_providers()
-    if not {"gemini","groq"} <= {p.name for p in providers}: raise SystemExit("Configure Gemini and Groq for redundancy verification")
+    if not {"gemini","deepseek"} <= {p.name for p in providers}: raise SystemExit("Configure Gemini and DeepSeek for redundancy verification")
     saved=compiler.configured_providers
     failures=0
     try:
