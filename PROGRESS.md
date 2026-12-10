@@ -1,4 +1,4 @@
-# Night Watch progress — orders 0–2
+# Night Watch progress — orders 0–5 integrated (M6 local acceptance verified)
 
 ## Checkpoint
 
@@ -6,13 +6,15 @@
 - [x] Isolated session state, async sequencer, gap timeout, idempotency, concurrent duplicates, deadlines, and cache-only rule prefetch.
 - [x] Ledger, available balances, funds/freeze precedence, internal transfers, holds/capacity, analyst verdicts, confirmed fraud.
 - [x] Generic safe AST evaluator, all operators, rule priority and stop, ruleset replacement and compilation-failure semantics.
-- [x] Keyword allowlist: 36 event paths, 8 built-ins, 49 known historical feature names (40 implemented; 9 reserved for later stages).
+- [x] Keyword allowlist: 36 event paths, 8 built-ins, 49 historical feature names (all implemented).
 - [x] Account takeover: first 23 features, representative English phrase compiler tests for all 23, sample nested AST and end-to-end scenarios.
 - [x] Mule activity: 17 additional features, compiler phrase and ambiguity tests, cross-account history, ledger and verdict cases.
 - [x] Local HTTP official practice replay, independent synthetic Mule Activity replay and concurrent load test.
 - [ ] Real external LLM provider test (requires a configured model/key); unrestricted English parser coverage not proven.
 - [ ] Public HTTPS hosting and 48-hour reliability verification; Dockerfile supplied but container build not exercised.
-- [ ] Order 3 Card Testing (next), order 4 Social Engineering, order 5 Dormant Reactivation, final mixed regression.
+- [x] Orders 3–5 merged; strict 49-feature regression passed on main.
+- [x] M6 local hardening suite, live HTTP tests and Docker smoke test.
+- [ ] Public deployment and real provider integration verification.
 - [ ] Participant Guidelines and organizer clarification of multi-match aggregation.
 
 The fraud milestones are implementation batches, not official fraud-specific marks. This checkpoint is not the full competition solution.
@@ -102,3 +104,22 @@ seq=9: PASS 1.19 ms ACK
 ```
 
 Order 2 gate: **40/49 historical features, all 184 tests passed, official 7/7 and synthetic 9/9, no regression on existing cases**. The synthetic fixture is our own test scenario, not an organizer-supplied night. These results verify the tested scope only. Real LLM provider validation, broad English paraphrase coverage, participant guidelines, conflict-aggregation clarification, public hosting and uptime remain outstanding. No changes were made to Order 3–5 feature implementations.
+
+## Orders 3–5 integration checkpoint
+
+Main commit `a787fad9fdc3cc69425c0aa24ade2ec571a83ba8`: GitHub Actions run [48562396240](https://github.com/adityasaha03/ruet-cse-fest/actions/runs/48562396240) recorded 280 passed, zero skipped, official replay 7/7, synthetic Mule replay 9/9, 30-request burst with 10 APPROVE and 20 DECLINE, final balance 0, max latency 53.19 ms. M6 verification pending on this branch.
+
+## Order 6 hardening — local CI evidence
+
+Code checkpoint `ff43bbd72d9080309775747cfdaa838ed35d5c26`, [GitHub Actions run 48563297217](https://github.com/adityasaha03/ruet-cse-fest/actions/runs/48563297217):
+
+- Strict 49-feature acceptance: **291 passed in 2.46s**, no skips or failures.
+- Official Night 0 HTTP replay twice against the same service using fresh session IDs: 7/7 each.
+- Synthetic Mule replay: 9/9.
+- Single-account 30-withdrawal burst: 10 APPROVE, 20 DECLINE, balance 0; p50 34.84 ms, p95 39.95 ms, max 40.37 ms.
+- Mixed 30-request burst across three sessions (six duplicates): all expected responses, final balance 4400 per session; p50 42.81 ms, p95 49.41 ms, max 50.02 ms.
+- Docker image built; container health and practice replay 7/7.
+- Additional tests cover mixed fraud decisions under provisional A1, multiple gaps, invalid replacement, mocked compiler rate-limit/deadline and invalid provider output, ledger failure rollback, typed replay comparison, nested validation and safe structured logs.
+- The next commit enables application logs in standard Uvicorn/container startup and checks telemetry in live CI. See the PR checks for its verification.
+
+These are local CI measurements, not public grader latency or official scores. The 49 historical names are implemented; hidden phrasing is not exhaustively proven. Real runtime LLM credentials, external provider behavior and public deployment/uptime are not verified; storage remains in-memory and single-worker. Official PDF contents were not independently re-read for M6; the implementation plan and existing documented assumptions were used. Organizer clarifications and participant guidelines remain outstanding.
