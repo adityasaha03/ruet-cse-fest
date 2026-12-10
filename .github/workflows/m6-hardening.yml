@@ -1,7 +1,7 @@
 name: M6 hardening
 on:
   push:
-    branches: [feature/cross-fraud-hardening, main]
+    branches: [feature/cross-fraud-hardening, fix/health-head, main]
 permissions:
   contents: read
 jobs:
@@ -27,6 +27,7 @@ jobs:
             if curl -fsS http://127.0.0.1:8765/health; then break; fi
             sleep 1
           done
+          curl -fsSI http://127.0.0.1:8765/health
           python scripts/replay_night.py --base-url http://127.0.0.1:8765
           python scripts/replay_night.py --base-url http://127.0.0.1:8765
           python scripts/replay_night.py --base-url http://127.0.0.1:8765 --fixture tests/fixtures/synthetic_mule.json
@@ -42,4 +43,5 @@ jobs:
             if curl -fsS http://127.0.0.1:8767/health; then break; fi
             sleep 1
           done
+          curl -fsSI http://127.0.0.1:8767/health
           python scripts/replay_night.py --base-url http://127.0.0.1:8767

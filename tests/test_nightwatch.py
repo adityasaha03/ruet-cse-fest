@@ -288,3 +288,19 @@ def test_compile_every_stage1_feature(name,phrase):
  ('If both the amount is at least 5 and the amount is 10 or less, hold it as an account takeover and keep checking the rest.','all'),
 ])
 def test_compiler_groups(text,group): assert group in validate_ast(local_compile(text))['when']
+
+
+@pytest.mark.asyncio
+async def test_health_head_is_read_only_and_get_unchanged():
+    async with client() as c:
+        get=await c.get('/health')
+        head=await c.head('/health')
+        assert get.status_code==200 and get.json()=={'status':'ok'}
+        assert head.status_code==200 and head.content==b''
+        assert head.headers['content-type']==get.headers['content-type']
+        assert head.headers['content-length']==get.headers['content-length']
+        assert (await c.post('/health')).status_code==405
+        assert not c._transport.app.state.manager.sessions
+        assert (await send(c,start()))[0]==200
+        assert (await c.head('/health')).status_code==200
+        assert (await send(c,transfer(2,amount=100)))[1]['balance_after']==79900
