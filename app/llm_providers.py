@@ -43,6 +43,8 @@ def configured_providers():
                          base_url=os.getenv("LLM_BASE_URL",ENDPOINTS["openai"]))]
     else:
         try: groups=json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise CompileError(f"invalid provider configuration: JSON syntax at line {exc.lineno}, column {exc.colno} ({exc.msg})") from None
         except (ValueError,TypeError): raise CompileError("invalid provider configuration") from None
     if not isinstance(groups,list) or len(groups)>12: raise CompileError("invalid provider configuration")
     result=[]

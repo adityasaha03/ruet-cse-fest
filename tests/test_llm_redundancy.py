@@ -183,3 +183,11 @@ async def test_deepseek_fallback_endpoint_and_nonthinking(monkeypatch):
         assert url=="https://api.deepseek.com/chat/completions"
         assert payload["thinking"]=={"type":"disabled"}
         assert payload["response_format"]=={"type":"json_object"}
+
+
+def test_invalid_json_diagnostic_does_not_reveal_secret(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDERS_JSON", '[{"keys":["private-example",]}]')
+    with pytest.raises(CompileError) as err:
+        routing.configured_providers()
+    assert "JSON syntax at line 1, column" in str(err.value)
+    assert "private-example" not in str(err.value)
