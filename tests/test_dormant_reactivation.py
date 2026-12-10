@@ -52,6 +52,7 @@ def leaf(fact,op,value):
 
 @pytest.mark.parametrize("condition_text,expected",[
     ("the customer was last active 90 days ago or more",leaf("event.customer.last_active_days","gte",90)),
+    ("the customer was last active 30 days ago or less",leaf("event.customer.last_active_days","lte",30)),
     ("the customer inactivity is at least 120 days",leaf("event.customer.last_active_days","gte",120)),
     ("the account age is more than 365 days",leaf("event.customer.account_age_days","gt",365)),
     ("the customer average monthly outgoing is no more than 1000",leaf("event.customer.avg_monthly_out","lte",1000)),

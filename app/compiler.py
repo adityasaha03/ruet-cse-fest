@@ -10,7 +10,7 @@ from .keywords import KEYWORDS, FEATURES, FUTURE_FEATURES
 CACHE={}
 INFLIGHT={}
 SEM={ }
-CACHE_VERSION="stage1-v1"
+CACHE_VERSION="stage1-dormant-v2"
 OPS={'eq','neq','gt','gte','lt','lte','in','not_in','contains_any','is_missing'}
 REASON_TEXT={'account takeover':'ACCOUNT_TAKEOVER','mule activity':'MULE_ACTIVITY','social engineering scam':'SOCIAL_ENGINEERING_SCAM','card testing':'CARD_TESTING','dormant reactivation':'DORMANT_REACTIVATION','no fraud reason':'NONE'}
 
@@ -150,7 +150,7 @@ def leaf(s,values):
             left,right=s.split(phrase,1); return {'fact':fact_for(left),'op':op,'value':val(right,values)}
     # Numeric boundary phrases may occur anywhere in the predicate. Do not treat
     # fixed 10000 device filter as a rule threshold if another comparator exists.
-    patterns=[(r'\b(?:at least)\s+(-?\d+)\b','gte'),(r'\bno more than\s+(-?\d+)\b','lte'),(r'\b(?<!no )more than\s+(-?\d+)\b','gt'),(r'\bless than\s+(-?\d+)\b','lt'),(r'(?<!\w)(-?\d+)\s*(?:taka\s+|minutes?\s+(?:ago\s+)?|times?\s+|days?\s+|percent\s+)?or more\b','gte'),(r'(?<!\w)(-?\d+)\s*(?:taka\s+|minutes?\s+(?:ago\s+)?|times?\s+|days?\s+|percent\s+)?or less\b','lte')]
+    patterns=[(r'\b(?:at least)\s+(-?\d+)\b','gte'),(r'\bno more than\s+(-?\d+)\b','lte'),(r'\b(?<!no )more than\s+(-?\d+)\b','gt'),(r'\bless than\s+(-?\d+)\b','lt'),(r'(?<!\w)(-?\d+)\s*(?:taka\s+|minutes?\s+(?:ago\s+)?|times?\s+|days?\s+(?:ago\s+)?|percent\s+)?or more\b','gte'),(r'(?<!\w)(-?\d+)\s*(?:taka\s+|minutes?\s+(?:ago\s+)?|times?\s+|days?\s+(?:ago\s+)?|percent\s+)?or less\b','lte')]
     candidates=[]
     for pat,op in patterns:
         for m in re.finditer(pat,s): candidates.append((m.start(),m,op))
