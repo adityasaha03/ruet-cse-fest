@@ -18,6 +18,7 @@ def create_app():
     configure_logging()
     app=FastAPI(title='Night Watch'); manager=SessionManager(); app.state.manager=manager
     @app.get('/health')
+    @app.head('/health', include_in_schema=False)
     async def health(): return {'status':'ok'}
     @app.post('/decide')
     async def decide(request:Request):
