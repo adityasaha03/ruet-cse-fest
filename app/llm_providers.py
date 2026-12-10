@@ -86,6 +86,18 @@ def retry_seconds(response):
     try: return min(3600,max(1,float(response.headers.get("retry-after","60"))))
     except (TypeError,ValueError): return 60
 
+def invalid_credential(response):
+    if response.status_code in (401,403): return True
+    if response.status_code!=400: return False
+    # Gemini can report invalid API keys as HTTP 400 with a typed ErrorInfo.
+    try:
+        error=response.json().get("error",{})
+        return error.get("status")=="UNAUTHENTICATED" or any(
+            isinstance(detail,dict) and detail.get("reason") in
+            ("API_KEY_INVALID","API_KEY_EXPIRED","API_KEY_NOT_FOUND")
+            for detail in error.get("details",[]))
+    except (ValueError,TypeError,AttributeError): return False
+
 async def route(providers,deadline,attempt):
     """Try authorized independent quota scopes; rotate keys on credential errors.
 
@@ -116,7 +128,7 @@ async def route(providers,deadline,attempt):
             except httpx.HTTPStatusError as exc:
                 status=exc.response.status_code
                 log.warning("compiler_provider_http_failure provider=%s status=%s",p.name,status)
-                if status in (401,403):
+                if invalid_credential(exc.response):
                     cool(credential,300)
                     continue
                 if status==429:

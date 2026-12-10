@@ -103,3 +103,22 @@ def test_configuration_legacy_and_duplicate_keys(monkeypatch):
     assert p.keys==("x","y") and "keys=" not in repr(p)
     monkeypatch.setenv("LLM_PROVIDERS_JSON",'[{"provider":"gemini","model":"flash","keys":["x"],"base_url":"https://example.org"}]')
     with pytest.raises(CompileError): routing.configured_providers()
+
+
+@pytest.mark.asyncio
+async def test_gemini_invalid_key_400_rotates_credentials(monkeypatch):
+    groups(monkeypatch); calls=[]
+    async def attempt(p,k,budget):
+        calls.append(k)
+        if k=="fake-g1":
+            response=httpx.Response(400,json={"error":{"details":[{"reason":"API_KEY_INVALID"}]}})
+            raise httpx.HTTPStatusError("bad key",request=httpx.Request("POST","https://example.test"),response=response)
+        return AST
+    for _ in range(2):
+        assert await routing.route(routing.configured_providers(),asyncio.get_running_loop().time()+5,attempt)==AST
+    assert calls==["fake-g1","fake-g2","fake-g2"]
+
+
+def test_live_verification_rule_really_requires_fallback():
+    with pytest.raises(CompileError):
+        compiler.local_compile(RULE)
