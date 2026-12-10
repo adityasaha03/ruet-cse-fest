@@ -1,6 +1,7 @@
 from .contracts import MONEY_OUT
 from .validation import SCHEMAS, ENVELOPE
 from dataclasses import dataclass
+from .feature_batches.social import MEMO_NAMES, register_memo_features
 
 EVENT_FIELDS=set()
 def walk(schema,prefix='event.'):
@@ -41,6 +42,9 @@ for n in (10,15,20,25,30): add(f'out_count_{n}m',A,MONEY_OUT,n)
 add('out_cnt_60m',A,MONEY_OUT,60)
 add('mins_since_out',A,MONEY_OUT,None,'minutes_since')
 STAGE1=frozenset(FEATURES)
+register_memo_features(add)
+STAGE4=frozenset('f.'+name for name in MEMO_NAMES)
 # Registry reserves exact later milestone names, without enabling untested implementations.
 FUTURE_FEATURES=set('cp_senders_30m payers_60m senders_15m senders_to_cp_60m out_sum_15m out_sum_30m out_sum_60m out_sum_90m out_sum_30m_inc out_new_sum_90m agents_90m bills_20m cash_count_60m cash_max_45m cashouts_10m cust_amt_60m tr_max_60m card_30m card_cnt_5m card_count_10m card_txn_15m card_max_120m card_max_30m small_card_10m last_memo last_out_memo'.split())
+FUTURE_FEATURES.difference_update(MEMO_NAMES)
 KEYWORDS=EVENT_FIELDS|BUILTINS|set(FEATURES)|{'f.'+k for k in FUTURE_FEATURES}

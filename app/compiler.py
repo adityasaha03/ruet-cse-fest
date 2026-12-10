@@ -6,11 +6,12 @@ from copy import deepcopy
 import httpx
 from .contracts import CompileError, DECISIONS, REASONS
 from .keywords import KEYWORDS, FEATURES, FUTURE_FEATURES
+from .feature_batches.social import memo_fact, quoted_memo_values, split_memo_list_group
 
 CACHE={}
 INFLIGHT={}
 SEM={ }
-CACHE_VERSION="stage1-v1"
+CACHE_VERSION="stage1-social-v2"
 OPS={'eq','neq','gt','gte','lt','lte','in','not_in','contains_any','is_missing'}
 REASON_TEXT={'account takeover':'ACCOUNT_TAKEOVER','mule activity':'MULE_ACTIVITY','social engineering scam':'SOCIAL_ENGINEERING_SCAM','card testing':'CARD_TESTING','dormant reactivation':'DORMANT_REACTIVATION','no fraud reason':'NONE'}
 
@@ -39,6 +40,8 @@ def outcome(s):
 # Canonical fact linking: local grammar deliberately refuses unsupported paraphrases.
 def fact_for(s):
     s=s.strip(' ,.:;')
+    historical_memo=memo_fact(s)
+    if historical_memo is not None: return historical_memo
     if 'transfer to a payee' in s and ('never paid' in s or 'new payee' in s): return 'counterparty.is_new'
     if 'payee' in s or 'beneficiary' in s or 'counterparty' in s:
         if ('never paid' in s or 'payee is new' in s or 'new payee' in s or 'payee was new' in s or 'whether the payee is new' in s): return 'counterparty.is_new'
@@ -143,7 +146,8 @@ def leaf(s,values):
             if 'empty list' in right: arr=[]
             else:
                 right=re.sub(r'^these\s*:\s*','',right)
-                arr=[val(x,values) for x in re.split(r',\s*|\s+and\s+|\s+or\s+',right) if x.strip()]
+                quoted=quoted_memo_values(right,values) if op=='contains_any' else None
+                arr=quoted if quoted is not None else [val(x,values) for x in re.split(r',\s*|\s+and\s+|\s+or\s+',right) if x.strip()]
             return {'fact':key,'op':op,'value':arr}
     for phrase,op in [('is not equal to','neq'),('is something other than','neq'),('is equal to','eq'),('equals','eq')]:
         if phrase in s:
@@ -190,6 +194,10 @@ def parse_condition(s,values):
             if depth==0 and i<len(s)-1: whole=False; break
         if whole: return parse_condition(s[1:-1],values)
     if s.startswith('it is not the case that '): return {'not':parse_condition(s[len('it is not the case that '):],values)}
+    memo_group=split_memo_list_group(s,split_top)
+    if memo_group is not None:
+        group,parts=memo_group
+        return {group:[parse_condition(p,values) for p in parts]}
     if 'empty list of conditions' in s or 'empty list of values' in s: return leaf(s,values)
     if 'contains any of these' in s or 'is one of' in s or 'is none of' in s:
         # Lists contain conjunctions; a mixed list and predicate needs explicit parsing.
@@ -211,6 +219,7 @@ def _group(s,values,group=None):
     # Protect event-type alternatives inside a feature description. These are
     # not logical predicates, e.g. earlier logins or transfers of a device.
     s=re.sub(r'\b(logins?|transfers?|mfs cash-outs?|card payments?|bill payments?)\s+or\s+(logins?|transfers?|mfs cash-outs?|card payments?|bill payments?)\b',lambda m:m.group(1)+' §typesor§ '+m.group(2),s)
+    s=re.sub(r'\b(transfers?|(?:mfs )?cash[- ]?outs?)\s+or\s+(transfers?|(?:mfs )?cash[- ]?outs?)\b',lambda m:m.group(1)+' §typesor§ '+m.group(2),s)
     # protect the lexical ORs from boolean splitting
     s=re.sub(r'\bor more\b','§gte§',s); s=re.sub(r'\bor less\b','§lte§',s); s=s.replace('missing or null','missing §null§')
     unmask=lambda x:x.replace('§gte§','or more').replace('§lte§','or less').replace('§null§','or null').replace('§typesor§','or')
@@ -270,7 +279,7 @@ async def remote_compile(text,deadline):
     remaining=deadline-asyncio.get_running_loop().time()
     if remaining<0.2: raise CompileError('compilation deadline')
     definitions={k:vars(v)|{'types':sorted(v.types)} for k,v in FEATURES.items()}
-    prompt='Translate only the supplied English rule into JSON {when,then:{decision,reason,freeze},stop}. Conditions are {fact,op,value}, {all:[...]}, {any:[...]}, {not:...}. Operators '+', '.join(sorted(OPS))+'. Exact numeric thresholds; preserve quoted strings and types; no invented conditions; undefined features use unknown.*. Do not infer purpose from reason. Keywords: '+json.dumps(sorted(KEYWORDS))+'; stage 1 feature definitions: '+json.dumps(definitions)+'. All feature windows inclusive, current excluded unless defined. Built-ins: balance pre-event; hour Dhaka; geo_is_home exact; amount_pct_of_monthly_avg floor(amount*100/max(1,avg_monthly_out)); counterparty is_new means never paid; first_seen_days calendar; confirmed_fraud prior analyst; mins_since_beneficiary_add same customer/payee. Reason codes '+str(sorted(REASONS))+'. “don\'t check any further rules” means stop true. No other output.'
+    prompt='Translate only the supplied English rule into JSON {when,then:{decision,reason,freeze},stop}. Conditions are {fact,op,value}, {all:[...]}, {any:[...]}, {not:...}. Operators '+', '.join(sorted(OPS))+'. Exact numeric thresholds; preserve quoted strings and types; no invented conditions; undefined features use unknown.*. Do not infer purpose from reason. Keywords: '+json.dumps(sorted(KEYWORDS))+'; implemented historical feature definitions: '+json.dumps(definitions)+'. All feature windows inclusive, current excluded unless defined. Built-ins: balance pre-event; hour Dhaka; geo_is_home exact; amount_pct_of_monthly_avg floor(amount*100/max(1,avg_monthly_out)); counterparty is_new means never paid; first_seen_days calendar; confirmed_fraud prior analyst; mins_since_beneficiary_add same customer/payee. Reason codes '+str(sorted(REASONS))+'. “don\'t check any further rules” means stop true. No other output.'
     try:
         async with httpx.AsyncClient(timeout=min(remaining,5.5)) as c:
             r=await c.post(base+'/chat/completions',headers={'Authorization':'Bearer '+key},json={'model':model,'messages':[{'role':'system','content':prompt},{'role':'user','content':json.dumps({'rule_text':text},ensure_ascii=False)}],'response_format':{'type':'json_object'}})
