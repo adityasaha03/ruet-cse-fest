@@ -7,11 +7,12 @@ import httpx
 from .contracts import CompileError, DECISIONS, REASONS
 from .keywords import KEYWORDS, FEATURES, FUTURE_FEATURES
 from .feature_batches.card import link_card_fact, card_threshold_text
+from .feature_batches.social import memo_fact, quoted_memo_values, split_memo_list_group
 
 CACHE={}
 INFLIGHT={}
 SEM={ }
-CACHE_VERSION="stage3-integrated-v1"
+CACHE_VERSION="stage4-integrated-v1"
 OPS={'eq','neq','gt','gte','lt','lte','in','not_in','contains_any','is_missing'}
 REASON_TEXT={'account takeover':'ACCOUNT_TAKEOVER','mule activity':'MULE_ACTIVITY','social engineering scam':'SOCIAL_ENGINEERING_SCAM','card testing':'CARD_TESTING','dormant reactivation':'DORMANT_REACTIVATION','no fraud reason':'NONE'}
 
@@ -95,6 +96,8 @@ def mule_feature(s):
 # Canonical fact linking: local grammar deliberately refuses unsupported paraphrases.
 def fact_for(s):
     s=s.strip(' ,.:;')
+    historical_memo=memo_fact(s)
+    if historical_memo is not None: return historical_memo
     mule=mule_feature(s)
     if mule is not None: return mule
     if 'transfer to a payee' in s and ('never paid' in s or 'new payee' in s): return 'counterparty.is_new'
@@ -204,7 +207,8 @@ def leaf(s,values):
             if 'empty list' in right: arr=[]
             else:
                 right=re.sub(r'^these\s*:\s*','',right)
-                arr=[val(x,values) for x in re.split(r',\s*|\s+and\s+|\s+or\s+',right) if x.strip()]
+                quoted=quoted_memo_values(right,values) if op=='contains_any' else None
+                arr=quoted if quoted is not None else [val(x,values) for x in re.split(r',\s*|\s+and\s+|\s+or\s+',right) if x.strip()]
             return {'fact':key,'op':op,'value':arr}
     for phrase,op in [('is not equal to','neq'),('is something other than','neq'),('is equal to','eq'),('equals','eq')]:
         if phrase in s:
@@ -252,6 +256,10 @@ def parse_condition(s,values):
             if depth==0 and i<len(s)-1: whole=False; break
         if whole: return parse_condition(s[1:-1],values)
     if s.startswith('it is not the case that '): return {'not':parse_condition(s[len('it is not the case that '):],values)}
+    memo_group=split_memo_list_group(s,split_top)
+    if memo_group is not None:
+        group,parts=memo_group
+        return {group:[parse_condition(p,values) for p in parts]}
     if 'empty list of conditions' in s or 'empty list of values' in s: return leaf(s,values)
     if 'contains any of these' in s or 'is one of' in s or 'is none of' in s:
         # Lists contain conjunctions; a mixed list and predicate needs explicit parsing.
@@ -275,6 +283,7 @@ def _group(s,values,group=None):
     # Protect event-type alternatives inside a feature description. These are
     # not logical predicates, e.g. earlier logins or transfers of a device.
     s=re.sub(r'\b(logins?|transfers?|mfs cash-outs?|card payments?|bill payments?)\s+or\s+(logins?|transfers?|mfs cash-outs?|card payments?|bill payments?)\b',lambda m:m.group(1)+' §typesor§ '+m.group(2),s)
+    s=re.sub(r'\b(transfers?|(?:mfs )?cash[- ]?outs?)\s+or\s+(transfers?|(?:mfs )?cash[- ]?outs?)\b',lambda m:m.group(1)+' §typesor§ '+m.group(2),s)
     # protect the lexical ORs from boolean splitting
     s=re.sub(r'\bor more\b','§gte§',s); s=re.sub(r'\bor less\b','§lte§',s); s=s.replace('missing or null','missing §null§')
     unmask=lambda x:x.replace('§gte§','or more').replace('§lte§','or less').replace('§null§','or null').replace('§typesor§','or')
