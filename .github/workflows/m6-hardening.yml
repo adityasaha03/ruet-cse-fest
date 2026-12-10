@@ -1,0 +1,44 @@
+name: M6 hardening
+on:
+  push:
+    branches: [feature/cross-fraud-hardening, main]
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r requirements.txt
+      - name: Full strict acceptance
+        env:
+          NIGHT_WATCH_REQUIRE_COMPLETE_FEATURES: '1'
+        run: python -m pytest -q -rs
+      - name: Live HTTP replay and multi-session burst
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8765 --workers 1 > /tmp/nightwatch.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8765/health; then break; fi
+            sleep 1
+          done
+          python scripts/replay_night.py --base-url http://127.0.0.1:8765
+          python scripts/replay_night.py --base-url http://127.0.0.1:8765
+          python scripts/replay_night.py --base-url http://127.0.0.1:8765 --fixture tests/fixtures/synthetic_mule.json
+          python scripts/load_test.py http://127.0.0.1:8765
+      - name: Build deployment image
+        run: docker build -t night-watch-ci .
+      - name: Container health and practice replay
+        run: |
+          docker run -d --name night-watch-ci -e PORT=8000 -p 127.0.0.1:8767:8000 night-watch-ci
+          trap 'docker logs night-watch-ci; docker rm -f night-watch-ci' EXIT
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8767/health; then break; fi
+            sleep 1
+          done
+          python scripts/replay_night.py --base-url http://127.0.0.1:8767

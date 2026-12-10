@@ -1,4 +1,4 @@
-# Night Watch progress — orders 0–2
+# Night Watch progress — orders 0–5 integrated (M6 branch in verification)
 
 ## Checkpoint
 
@@ -6,13 +6,14 @@
 - [x] Isolated session state, async sequencer, gap timeout, idempotency, concurrent duplicates, deadlines, and cache-only rule prefetch.
 - [x] Ledger, available balances, funds/freeze precedence, internal transfers, holds/capacity, analyst verdicts, confirmed fraud.
 - [x] Generic safe AST evaluator, all operators, rule priority and stop, ruleset replacement and compilation-failure semantics.
-- [x] Keyword allowlist: 36 event paths, 8 built-ins, 49 known historical feature names (40 implemented; 9 reserved for later stages).
+- [x] Keyword allowlist: 36 event paths, 8 built-ins, 49 historical feature names (all implemented).
 - [x] Account takeover: first 23 features, representative English phrase compiler tests for all 23, sample nested AST and end-to-end scenarios.
 - [x] Mule activity: 17 additional features, compiler phrase and ambiguity tests, cross-account history, ledger and verdict cases.
 - [x] Local HTTP official practice replay, independent synthetic Mule Activity replay and concurrent load test.
 - [ ] Real external LLM provider test (requires a configured model/key); unrestricted English parser coverage not proven.
 - [ ] Public HTTPS hosting and 48-hour reliability verification; Dockerfile supplied but container build not exercised.
-- [ ] Order 3 Card Testing (next), order 4 Social Engineering, order 5 Dormant Reactivation, final mixed regression.
+- [x] Orders 3–5 merged; strict 49-feature regression passed on main.
+- [ ] M6 additional hardening and release verification.
 - [ ] Participant Guidelines and organizer clarification of multi-match aggregation.
 
 The fraud milestones are implementation batches, not official fraud-specific marks. This checkpoint is not the full competition solution.
@@ -102,3 +103,7 @@ seq=9: PASS 1.19 ms ACK
 ```
 
 Order 2 gate: **40/49 historical features, all 184 tests passed, official 7/7 and synthetic 9/9, no regression on existing cases**. The synthetic fixture is our own test scenario, not an organizer-supplied night. These results verify the tested scope only. Real LLM provider validation, broad English paraphrase coverage, participant guidelines, conflict-aggregation clarification, public hosting and uptime remain outstanding. No changes were made to Order 3–5 feature implementations.
+
+## Orders 3–5 integration checkpoint
+
+Main commit `a787fad9fdc3cc69425c0aa24ade2ec571a83ba8`: GitHub Actions run [48562396240](https://github.com/adityasaha03/ruet-cse-fest/actions/runs/48562396240) recorded 280 passed, zero skipped, official replay 7/7, synthetic Mule replay 9/9, 30-request burst with 10 APPROVE and 20 DECLINE, final balance 0, max latency 53.19 ms. M6 verification pending on this branch.

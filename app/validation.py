@@ -1,4 +1,4 @@
-import json, re
+import json, re, math
 from datetime import datetime, date
 from .contracts import APIError, MONEY_IN, MONEY_OUT
 
@@ -51,7 +51,11 @@ def check(value, schema, name=''):
 def parse(body):
     try:
         def reject(s): raise ValueError(s)
-        raw=json.loads(body,parse_constant=reject)
+        def finite_float(s):
+            value=float(s)
+            if not math.isfinite(value): raise ValueError('nonfinite number')
+            return value
+        raw=json.loads(body,parse_constant=reject,parse_float=finite_float)
         if type(raw) is not dict: raise ValueError()
     except (ValueError, UnicodeError, RecursionError): fail('MALFORMED_JSON')
     event=check(raw,ENVELOPE)
