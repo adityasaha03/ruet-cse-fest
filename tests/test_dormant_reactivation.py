@@ -181,3 +181,22 @@ async def test_balance_precedence_exact_funds_and_freeze():
         assert status==200 and b["decision"]=="APPROVE" and b["balance_after"]==21000
         status,b=await send(c,transfer(5,"freeze",amount=1,customer=DORMANT))
         assert status==200 and b["reason_codes"]==["ACCOUNT_FROZEN"] and b["balance_after"]==21000 and not b.get("facts")
+
+
+@pytest.mark.asyncio
+async def test_dormant_rule_uses_published_mule_aggregates():
+    text=("If the customer inactivity is at least 90 days and "
+          "the total amount of outgoing payments (transfers, MFS cash-outs, card payments or bill payments) "
+          "from the same account in the 30 minutes before this event including the current event is at least 6000 and "
+          "the largest amount among earlier transfers of the same account in the 60 minutes before this event is at least 2000, "
+          "hold it as a dormant reactivation and keep checking the rest.")
+    async with client() as c:
+        assert (await send(c,start()))[0]==200
+        assert (await send(c,transfer(2,seconds=60,amount=2000,customer=DORMANT)))[1]["decision"]=="APPROVE"
+        assert (await send(c,event(3,"RULES_UPDATE",seconds=90,rules=rules(text))))[0]==200
+        status,b=await send(c,transfer(4,seconds=120,amount=3000,customer=DORMANT))
+        assert status==200 and b["decision"]=="APPROVE"
+        assert b["facts"]=={"f.out_sum_30m_inc":5000,"f.tr_max_60m":2000}
+        status,b=await send(c,transfer(5,seconds=180,amount=1000,customer=DORMANT))
+        assert status==200 and b["decision"]=="HOLD" and b["reason_codes"]==["DORMANT_REACTIVATION"]
+        assert b["facts"]=={"f.out_sum_30m_inc":6000,"f.tr_max_60m":3000}
