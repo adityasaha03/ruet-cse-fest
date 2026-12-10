@@ -1,6 +1,7 @@
 from .contracts import MONEY_OUT
 from .validation import SCHEMAS, ENVELOPE
 from dataclasses import dataclass
+from .feature_batches.card import CARD_NAMES, register_card_features
 from .feature_batches.social import MEMO_NAMES, register_memo_features
 
 EVENT_FIELDS=set()
@@ -42,9 +43,26 @@ for n in (10,15,20,25,30): add(f'out_count_{n}m',A,MONEY_OUT,n)
 add('out_cnt_60m',A,MONEY_OUT,60)
 add('mins_since_out',A,MONEY_OUT,None,'minutes_since')
 STAGE1=frozenset(FEATURES)
+# Order 2 — Mule activity: exactly the published RL keyword definitions.
+for name,window,current in [('cp_senders_30m',30,True),('payers_60m',60,False),('senders_15m',15,True),('senders_to_cp_60m',60,True)]:
+    add(name,P,T,window,'distinct',A,include_current=current)
+for n in (15,30,60,90): add(f'out_sum_{n}m',A,MONEY_OUT,n,'sum')
+add('out_sum_30m_inc',A,MONEY_OUT,30,'sum',include_current=True)
+add('out_new_sum_90m',A,T,90,'sum',filter_key='counterparty.first_seen',filter_op='is_missing')
+add('agents_90m',A,M,90,'distinct','agent_id',include_current=True)
+add('bills_20m',A,'BILL_PAY',20)
+add('cash_count_60m',C,M,60)
+add('cash_max_45m',A,M,45,'max')
+add('cashouts_10m',A,M,10)
+add('cust_amt_60m',C,T+' '+L,60,'sum')
+add('tr_max_60m',A,T,60,'max')
+STAGE2=frozenset(FEATURES)-STAGE1
+register_card_features(add)
+STAGE3=frozenset('f.'+name for name in CARD_NAMES)
 register_memo_features(add)
 STAGE4=frozenset('f.'+name for name in MEMO_NAMES)
-# Registry reserves exact later milestone names, without enabling untested implementations.
-FUTURE_FEATURES=set('cp_senders_30m payers_60m senders_15m senders_to_cp_60m out_sum_15m out_sum_30m out_sum_60m out_sum_90m out_sum_30m_inc out_new_sum_90m agents_90m bills_20m cash_count_60m cash_max_45m cashouts_10m cust_amt_60m tr_max_60m card_30m card_cnt_5m card_count_10m card_txn_15m card_max_120m card_max_30m small_card_10m last_memo last_out_memo'.split())
+# Reserve only the nine remaining published features for subsequent milestones.
+FUTURE_FEATURES=set('card_30m card_cnt_5m card_count_10m card_txn_15m card_max_120m card_max_30m small_card_10m last_memo last_out_memo'.split())
+FUTURE_FEATURES.difference_update(CARD_NAMES)
 FUTURE_FEATURES.difference_update(MEMO_NAMES)
 KEYWORDS=EVENT_FIELDS|BUILTINS|set(FEATURES)|{'f.'+k for k in FUTURE_FEATURES}

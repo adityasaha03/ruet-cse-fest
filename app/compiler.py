@@ -6,12 +6,13 @@ from copy import deepcopy
 import httpx
 from .contracts import CompileError, DECISIONS, REASONS
 from .keywords import KEYWORDS, FEATURES, FUTURE_FEATURES
+from .feature_batches.card import link_card_fact, card_threshold_text
 from .feature_batches.social import memo_fact, quoted_memo_values, split_memo_list_group
 
 CACHE={}
 INFLIGHT={}
 SEM={ }
-CACHE_VERSION="stage1-social-v2"
+CACHE_VERSION="stage4-integrated-v1"
 OPS={'eq','neq','gt','gte','lt','lte','in','not_in','contains_any','is_missing'}
 REASON_TEXT={'account takeover':'ACCOUNT_TAKEOVER','mule activity':'MULE_ACTIVITY','social engineering scam':'SOCIAL_ENGINEERING_SCAM','card testing':'CARD_TESTING','dormant reactivation':'DORMANT_REACTIVATION','no fraud reason':'NONE'}
 
@@ -37,11 +38,68 @@ def outcome(s):
     if freeze and decision!='DECLINE': raise CompileError('invalid freeze')
     return {'decision':decision,'reason':reasons[0],'freeze':freeze},stop
 
+def window_of(s):
+    m=re.search(r'\b(\d+)\s+minutes?\s+(?:before|preceding|prior to)',s) or re.search(r'\b(?:last|past|previous|preceding)\s+(\d+)\s+minutes?\b',s)
+    return int(m.group(1)) if m else None
+
+
+def mule_feature(s):
+    """Resolve only recognizable table-defined aggregate descriptions.
+
+    In particular, distinguish same payee vs same account/customer, and
+    previous-only vs current-inclusive. Return a missing keyword for a
+    recognizable but undefined window/inclusion, not a nearest match.
+    """
+    w=window_of(s)
+    if w is None: return None
+    distinct=bool(re.search(r'\b(?:different|distinct|unique|separate)\b',s))
+    total=bool(re.search(r'\b(?:sum|total|combined|aggregate)\b',s))
+    largest=bool(re.search(r'\b(?:largest|maximum|highest|biggest)\b',s))
+    count=bool(re.search(r'\b(?:number|count|times|made|sent|received|at least|more than|or more)\b',s))
+    current=bool(re.search(r'\b(?:includ(?:e|es|ed|ing)|count(?:s|ing)?|plus|as well as)\s+(?:the |this )?(?:current (?:event|payment|transfer|transaction|cash-out|one)|this (?:event|payment|transfer|transaction|cash-out|one)|this one)\b|\b(?:current event|this (?:event|one|transfer|payment|transaction|cash-out))\s+(?:also |too )?counts?\b|\b(?:including|counting)\s+this\b',s))
+    excluded=bool(re.search(r'\b(?:exclud(?:e|es|ed|ing)|not counting|without)\s+(?:the |this )?(?:current (?:event|payment|transfer|transaction|cash-out|one)|this (?:event|payment|transfer|transaction|cash-out|one)|this one)\b|\b(?:current event|this (?:event|one|transfer|payment|transaction|cash-out))\s+(?:does not count|is excluded)\b',s))
+    if current and excluded: raise CompileError('ambiguous current-event inclusion')
+    payee=bool(re.search(r'\b(?:payees?|counterpart(?:y|ies)|recipients?|beneficiar(?:y|ies)|destination accounts?)\b',s))
+    customer=bool(re.search(r'\b(?:same|this|current|the) customer\b|\bcustomer.s\b',s))
+    account=bool(re.search(r'\b(?:same|this|current|the|source|sender) account\b|\baccount.s\b',s))
+    transfer=bool(re.search(r'\btransfers?\b',s))
+    cash=bool(re.search(r'\b(?:mfs cash[- ]?outs?|cash[- ]?outs?)\b',s))
+    bills=bool(re.search(r'\bbill payments?\b|\bbills\b',s))
+    outgoing='outgoing payment' in s or (transfer and cash and 'card' in s and bills)
+    def known(name): return 'f.'+name if 'f.'+name in FEATURES else 'unknown.'+name
+    if payee and distinct and (transfer or re.search(r'\b(?:senders?|payers?|sending accounts?)\b',s)) and re.search(r'\b(?:senders?|payers?|accounts?|account_id)\b',s):
+        if w==60: return known('senders_to_cp_60m' if current else 'payers_60m')
+        if w in (15,30) and current: return known('senders_15m' if w==15 else 'cp_senders_30m')
+        return f'unknown.payee_senders_{w}m'+('_inc' if current else '')
+    if distinct and cash and 'agent' in s and account:
+        return known('agents_90m') if w==90 and current else f'unknown.agents_{w}m'+('_inc' if current else '')
+    if total and transfer and account and payee and re.search(r'\b(?:new|never paid|never previously paid|first_seen|first (?:payment|paid)|first seen)\b',s):
+        return known('out_new_sum_90m') if w==90 and not current else f'unknown.out_new_sum_{w}m'+('_inc' if current else '')
+    if total and outgoing:
+        if account and not customer: return known(f'out_sum_{w}m'+('_inc' if current else ''))
+        if customer and not account: return f'unknown.customer_out_sum_{w}m'+('_inc' if current else '')
+        raise CompileError('unresolved outgoing sum grouping')
+    if total and transfer and 'login' in s and customer and not outgoing:
+        return known('cust_amt_60m') if w==60 and not current else f'unknown.cust_amt_{w}m'+('_inc' if current else '')
+    if not outgoing and cash and not transfer and not bills:
+        if largest and account: return known('cash_max_45m') if w==45 and not current else f'unknown.cash_max_{w}m'+('_inc' if current else '')
+        if count and not (distinct or total or largest):
+            if customer and not account: return known('cash_count_60m') if w==60 and not current else f'unknown.customer_cash_count_{w}m'+('_inc' if current else '')
+            if account: return known('cashouts_10m') if w==10 and not current else f'unknown.account_cash_count_{w}m'+('_inc' if current else '')
+    if not outgoing and bills and account and not transfer and not cash and count and not (total or largest or distinct):
+        return known('bills_20m') if w==20 and not current else f'unknown.bills_{w}m'+('_inc' if current else '')
+    if transfer and not (cash or bills or outgoing or payee or 'login' in s) and largest and account:
+        return known('tr_max_60m') if w==60 and not current else f'unknown.tr_max_{w}m'+('_inc' if current else '')
+    return None
+
+
 # Canonical fact linking: local grammar deliberately refuses unsupported paraphrases.
 def fact_for(s):
     s=s.strip(' ,.:;')
     historical_memo=memo_fact(s)
     if historical_memo is not None: return historical_memo
+    mule=mule_feature(s)
+    if mule is not None: return mule
     if 'transfer to a payee' in s and ('never paid' in s or 'new payee' in s): return 'counterparty.is_new'
     if 'payee' in s or 'beneficiary' in s or 'counterparty' in s:
         if ('never paid' in s or 'payee is new' in s or 'new payee' in s or 'payee was new' in s or 'whether the payee is new' in s): return 'counterparty.is_new'
@@ -69,6 +127,8 @@ def fact_for(s):
                 if ('including' in s or 'current' in s) and w==30: return 'f.out_sum_30m_inc'
                 return f'f.out_sum_{w}m' if w in (15,30,60,90) else f'unknown.out_sum_{w}m'
             return 'f.out_cnt_60m' if w==60 else f'f.out_count_{w}m' if w in (10,15,20,25,30) else f'unknown.out_count_{w}m'
+    card_fact=link_card_fact(s,w)
+    if card_fact is not None: return card_fact
     if w is not None and ('number of' in s or 'count' in s or 'sum of' in s or 'largest' in s or 'maximum' in s):
         raise CompileError('unresolved windowed feature')
     if ('latest' in s or 'last' in s or 'ago' in s or 'since' in s or 'minutes' in s):
@@ -136,10 +196,11 @@ def val(s,values):
 def leaf(s,values):
     s=s.strip(' ,.:;')
     if 'empty list of conditions' in s: return {'all' if 'all' in s else 'any':[]}
-    if 'never paid before' in s and 'payee' in s and not re.search(r'\b(?:equals|equal to|something other than|true|false|missing)\b',s): return {'fact':'counterparty.is_new','op':'eq','value':True}
+    mule=mule_feature(s)
+    if mule is None and 'never paid before' in s and 'payee' in s and not re.search(r'\b(?:equals|equal to|something other than|true|false|missing)\b',s): return {'fact':'counterparty.is_new','op':'eq','value':True}
     if re.fullmatch(r"(?:it(?:'s| is) |this is |the event is )?(?:a )?(transfer|card payment|mfs cash-out|bill payment)",s):
         return {'fact':'event.type','op':'eq','value':ENUMS[re.search(r'(transfer|card payment|mfs cash-out|bill payment)$',s).group()]}
-    if 'is missing or null' in s: return {'fact':fact_for(s.split('is missing or null')[0]),'op':'is_missing','value':None}
+    if 'is missing or null' in s and not (mule and 'out_new_sum' in mule and not s.endswith('is missing or null')): return {'fact':mule or fact_for(s.rsplit('is missing or null',1)[0]),'op':'is_missing','value':None}
     for phrase,op in [('contains any of these, ignoring case','contains_any'),('contains any of these ignoring case','contains_any'),('is one of','in'),('is none of','not_in')]:
         if phrase in s:
             left,right=s.split(phrase,1); key=fact_for(left); right=right.strip(' :')
@@ -156,8 +217,9 @@ def leaf(s,values):
     # fixed 10000 device filter as a rule threshold if another comparator exists.
     patterns=[(r'\b(?:at least)\s+(-?\d+)\b','gte'),(r'\bno more than\s+(-?\d+)\b','lte'),(r'\b(?<!no )more than\s+(-?\d+)\b','gt'),(r'\bless than\s+(-?\d+)\b','lt'),(r'(?<!\w)(-?\d+)\s*(?:taka\s+|minutes?\s+(?:ago\s+)?|times?\s+|days?\s+|percent\s+)?or more\b','gte'),(r'(?<!\w)(-?\d+)\s*(?:taka\s+|minutes?\s+(?:ago\s+)?|times?\s+|days?\s+|percent\s+)?or less\b','lte')]
     candidates=[]
+    numeric_text=card_threshold_text(s)
     for pat,op in patterns:
-        for m in re.finditer(pat,s): candidates.append((m.start(),m,op))
+        for m in re.finditer(pat,numeric_text): candidates.append((m.start(),m,op))
     if candidates:
         # Avoid counting overlapping 'more than' and 'no more than' patterns.
         candidates.sort(key=lambda x:x[0]); _,m,op=candidates[0]
@@ -216,6 +278,8 @@ def parse_condition(s,values):
 
 def _group(s,values,group=None):
     s=s.strip(' ,.:;'); s=re.sub(r'\band on top of both of those\s+','and ',s)
+    s=re.sub(r',\s*(?=(?:the )?current event (?:also counts|does not count))',' ',s)
+    s=re.sub(r'\band\s+(?=(?:the )?current event (?:also counts|does not count))',' ',s)
     # Protect event-type alternatives inside a feature description. These are
     # not logical predicates, e.g. earlier logins or transfers of a device.
     s=re.sub(r'\b(logins?|transfers?|mfs cash-outs?|card payments?|bill payments?)\s+or\s+(logins?|transfers?|mfs cash-outs?|card payments?|bill payments?)\b',lambda m:m.group(1)+' §typesor§ '+m.group(2),s)
@@ -279,7 +343,7 @@ async def remote_compile(text,deadline):
     remaining=deadline-asyncio.get_running_loop().time()
     if remaining<0.2: raise CompileError('compilation deadline')
     definitions={k:vars(v)|{'types':sorted(v.types)} for k,v in FEATURES.items()}
-    prompt='Translate only the supplied English rule into JSON {when,then:{decision,reason,freeze},stop}. Conditions are {fact,op,value}, {all:[...]}, {any:[...]}, {not:...}. Operators '+', '.join(sorted(OPS))+'. Exact numeric thresholds; preserve quoted strings and types; no invented conditions; undefined features use unknown.*. Do not infer purpose from reason. Keywords: '+json.dumps(sorted(KEYWORDS))+'; implemented historical feature definitions: '+json.dumps(definitions)+'. All feature windows inclusive, current excluded unless defined. Built-ins: balance pre-event; hour Dhaka; geo_is_home exact; amount_pct_of_monthly_avg floor(amount*100/max(1,avg_monthly_out)); counterparty is_new means never paid; first_seen_days calendar; confirmed_fraud prior analyst; mins_since_beneficiary_add same customer/payee. Reason codes '+str(sorted(REASONS))+'. “don\'t check any further rules” means stop true. No other output.'
+    prompt='Translate only the supplied English rule into JSON {when,then:{decision,reason,freeze},stop}. Conditions are {fact,op,value}, {all:[...]}, {any:[...]}, {not:...}. Operators '+', '.join(sorted(OPS))+'. Exact numeric thresholds; preserve quoted strings and types; no invented conditions; undefined features use unknown.*. Do not infer purpose from reason. Keywords: '+json.dumps(sorted(KEYWORDS))+'; implemented feature definitions (orders 1–2): '+json.dumps(definitions)+'. All feature windows inclusive, current excluded unless defined. Built-ins: balance pre-event; hour Dhaka; geo_is_home exact; amount_pct_of_monthly_avg floor(amount*100/max(1,avg_monthly_out)); counterparty is_new means never paid; first_seen_days calendar; confirmed_fraud prior analyst; mins_since_beneficiary_add same customer/payee. Reason codes '+str(sorted(REASONS))+'. “don\'t check any further rules” means stop true. No other output.'
     try:
         async with httpx.AsyncClient(timeout=min(remaining,5.5)) as c:
             r=await c.post(base+'/chat/completions',headers={'Authorization':'Bearer '+key},json={'model':model,'messages':[{'role':'system','content':prompt},{'role':'user','content':json.dumps({'rule_text':text},ensure_ascii=False)}],'response_format':{'type':'json_object'}})
