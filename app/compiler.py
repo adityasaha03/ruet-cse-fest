@@ -7,6 +7,7 @@ from weakref import WeakKeyDictionary
 from copy import deepcopy
 import httpx
 from .contracts import CompileError, DECISIONS, REASONS
+from .llm_providers import configured_providers, route
 from .keywords import KEYWORDS, FEATURES, FUTURE_FEATURES
 from .feature_batches.card import link_card_fact, card_threshold_text
 from .feature_batches.social import memo_fact, quoted_memo_values, split_memo_list_group
@@ -16,7 +17,7 @@ CACHE=OrderedDict()
 CACHE_LIMIT=2048
 INFLIGHT={}
 SEM=WeakKeyDictionary()
-CACHE_VERSION="stage6-v1"
+CACHE_VERSION="stage6-redundancy-v1"
 OPS={'eq','neq','gt','gte','lt','lte','in','not_in','contains_any','is_missing'}
 REASON_TEXT={'account takeover':'ACCOUNT_TAKEOVER','mule activity':'MULE_ACTIVITY','social engineering scam':'SOCIAL_ENGINEERING_SCAM','card testing':'CARD_TESTING','dormant reactivation':'DORMANT_REACTIVATION','no fraud reason':'NONE'}
 
@@ -341,16 +342,13 @@ def validate_ast(obj):
 
 async def remote_compile(text,deadline):
     if os.getenv('ENABLE_LLM_COMPILER','true').lower() in ('false','0','no'): raise CompileError('LLM fallback disabled')
-    key=os.getenv('LLM_API_KEY'); model=os.getenv('LLM_MODEL')
-    if not key or not model: raise CompileError('LLM fallback not configured')
-    base=os.getenv('LLM_BASE_URL','https://api.openai.com/v1').rstrip('/')
-    remaining=deadline-asyncio.get_running_loop().time()
-    if remaining<0.2: raise CompileError('compilation deadline')
+    providers=configured_providers()
+    if not providers: raise CompileError('LLM fallback not configured')
     definitions={k:vars(v)|{'types':sorted(v.types)} for k,v in FEATURES.items()}
     prompt='Translate only the supplied English rule into JSON {when,then:{decision,reason,freeze},stop}. Conditions are {fact,op,value}, {all:[...]}, {any:[...]}, {not:...}. Operators '+', '.join(sorted(OPS))+'. Exact numeric thresholds; preserve quoted strings and types; no invented conditions; undefined features use unknown.*. Do not infer purpose from reason. Keywords: '+json.dumps(sorted(KEYWORDS))+'; implemented feature definitions (all 49): '+json.dumps(definitions)+'. All feature windows inclusive, current excluded unless defined. Built-ins: balance pre-event; hour Dhaka; geo_is_home exact; amount_pct_of_monthly_avg floor(amount*100/max(1,avg_monthly_out)); counterparty is_new means never paid; first_seen_days calendar; confirmed_fraud prior analyst; mins_since_beneficiary_add same customer/payee. Reason codes '+str(sorted(REASONS))+'. “don\'t check any further rules” means stop true. No other output.'
-    try:
-        async with httpx.AsyncClient(timeout=min(remaining,5.5)) as c:
-            r=await c.post(base+'/chat/completions',headers={'Authorization':'Bearer '+key},json={'model':model,'messages':[{'role':'system','content':prompt},{'role':'user','content':json.dumps({'rule_text':text},ensure_ascii=False)}],'response_format':{'type':'json_object'}})
+    async def attempt(provider,key,budget):
+        async with httpx.AsyncClient(timeout=budget) as c:
+            r=await c.post(provider.base+'/chat/completions',headers={'Authorization':'Bearer '+key},json={'model':provider.model,'messages':[{'role':'system','content':prompt},{'role':'user','content':json.dumps({'rule_text':text},ensure_ascii=False)}],'response_format':{'type':'json_object'}})
             r.raise_for_status(); result=json.loads(r.json()['choices'][0]['message']['content'])
         s,literals=protect(text); then,stop=outcome(s)
         if not isinstance(result,dict): raise CompileError('provider returned non-object AST')
@@ -364,9 +362,7 @@ async def remote_compile(text,deadline):
         values=collect(ast['when'])
         if any(v not in values for v in literals): raise CompileError('quoted literal missing from AST')
         return ast
-    except (httpx.HTTPError,ValueError,KeyError,TypeError,IndexError,AttributeError) as e:
-        log.warning('compiler_provider_failure kind=%s',type(e).__name__)
-        raise CompileError('LLM compilation failed') from e
+    return await route(providers,deadline,attempt)
 
 async def _translate_uncached(text,deadline):
     try: result=validate_ast(local_compile(text))
@@ -377,10 +373,7 @@ async def _translate_uncached(text,deadline):
         try:
             async with asyncio.timeout(max(0.001,deadline-loop.time())):
                 async with semaphore:
-                    try: result=await remote_compile(text,deadline)
-                    except CompileError:
-                        if deadline-loop.time()<1.5 or not os.getenv('LLM_API_KEY'): raise
-                        result=await remote_compile(text,deadline)
+                    result=await remote_compile(text,deadline)
         except TimeoutError as e:
             log.warning('compiler_deadline_exceeded')
             raise CompileError('translation deadline') from e

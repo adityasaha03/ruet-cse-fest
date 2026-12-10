@@ -1,0 +1,51 @@
+name: LLM redundancy acceptance
+on:
+  push:
+    branches: [feature/llm-redundancy]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r requirements.txt
+      - name: Full regression
+        env:
+          NIGHT_WATCH_REQUIRE_COMPLETE_FEATURES: '1'
+        run: python -m pytest -q -rs
+      - name: Live HTTP replay and burst
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8765 --workers 1 > /tmp/nightwatch.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8765/health; then break; fi
+            sleep 1
+          done
+          python scripts/replay_night.py --base-url http://127.0.0.1:8765
+          python scripts/replay_night.py --base-url http://127.0.0.1:8765 --fixture tests/fixtures/synthetic_mule.json
+          python scripts/load_test.py http://127.0.0.1:8765
+  real-provider:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      LLM_PROVIDERS_JSON: ${{ secrets.LLM_PROVIDERS_JSON }}
+      ENABLE_LLM_COMPILER: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r requirements.txt
+      - name: Verify actual provider credentials
+        run: |
+          if [ -z "$LLM_PROVIDERS_JSON" ]; then
+            echo "Real provider verification pending: repository secret not configured"
+            exit 1
+          fi
+          python -m scripts.verify_llm
