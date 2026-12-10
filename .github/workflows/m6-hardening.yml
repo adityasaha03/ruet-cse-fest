@@ -31,6 +31,7 @@ jobs:
           python scripts/replay_night.py --base-url http://127.0.0.1:8765
           python scripts/replay_night.py --base-url http://127.0.0.1:8765 --fixture tests/fixtures/synthetic_mule.json
           python scripts/load_test.py http://127.0.0.1:8765
+          grep -q 'event_processed.*queue_wait_ms' /tmp/nightwatch.log
       - name: Build deployment image
         run: docker build -t night-watch-ci .
       - name: Container health and practice replay

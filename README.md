@@ -1,4 +1,4 @@
-# Night Watch — Stages 0–5 integrated
+# Night Watch — Stages 0–6
 
 Deterministic banking rule service for RUET CSE Fest's Night Watch preliminary. All five fraud milestones share one runtime rule engine, not five fraud classifiers; rule text controls decisions. All 49 historical features are implemented.
 
@@ -33,7 +33,7 @@ The replay uses the official seven-delivery practice fixture and sends wave 4,3 
 - `keywords.py`, `features.py`, `facts.py`, `evaluator.py`: exact allowlist (36 event paths, 8 built-ins, 49 implemented historical features), generic history aggregates, strict operators, priority/stop.
 - `pipeline.py`, `ledger.py`: incoming credit, freeze/funds early exits, holds, capacity, analyst verdicts, internal transfers, ledger and response history.
 
-Run **one instance and one Uvicorn worker**. Memory state is not shared between workers and is not durable. Do not restart during a graded night. The Dockerfile is provided; public hosting is not configured here.
+Run **one instance and one Uvicorn worker**. Memory state is not shared between workers and is not durable. Do not restart during a graded night. The Docker image and its health/practice replay passed local CI; public hosting is not configured here.
 
 ## Order 2 — Mule Activity
 
@@ -59,3 +59,16 @@ Fallback is tested with mocked provider calls; real provider credentials, quotas
 - Multiple matches: most restrictive decision (DECLINE > HOLD > APPROVE), reasons of winning decision in evaluation order with duplicates removed; drop NONE if another reason exists. This is not specified explicitly in the supplied PDFs; isolate in `combine()` and confirm with organizers.
 - Gap: one timeout skips a contiguous absent range up to the next pending event; late copies are stale. Raw parsed JSON identity includes ignored fields (object key order ignored).
 - Public hosting, real provider testing and participant guidelines are not completed in this checkpoint. See `PROGRESS.md` and the master implementation plan.
+
+## Hardening and verification
+
+Run the strict feature-completeness gate and live replays:
+
+```bash
+NIGHT_WATCH_REQUIRE_COMPLETE_FEATURES=1 python -m pytest -q -rs
+python scripts/replay_night.py --base-url http://localhost:8000
+python scripts/replay_night.py --base-url http://localhost:8000 --fixture tests/fixtures/synthetic_mule.json
+python scripts/load_test.py http://localhost:8000
+```
+
+Replay uses fresh session IDs by default, typed comparisons, per-delivery discrepancies and p50/p95/max latency. The load test also interleaves three sessions with duplicate deliveries. Application logs include session/sequence, decision, active version, queue and processing times without raw event or rule bodies; compiler failures and gap skips are logged. Compiler translations have a bounded LRU cache and provider deadline. See PROGRESS.md for measured CI results, which do not establish public hosting or real provider reliability.
